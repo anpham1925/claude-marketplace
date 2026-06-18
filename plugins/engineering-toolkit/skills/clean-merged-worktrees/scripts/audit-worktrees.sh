@@ -12,12 +12,23 @@
 # Usage: audit-worktrees.sh [workspace-root]   (defaults to $PWD)
 #
 # Requires the GitHub CLI (`gh`) authenticated against an account that can see
-# the repos in the workspace. If your private repos live under a non-default
-# gh account, switch to it first: `gh auth switch --user <account>`.
+# the workspace repos. If your private repos live under a non-default gh
+# account, set GH_ACCOUNT to it — the script switches to that account for the
+# run and restores your previously-active account on exit. If unset, it uses
+# whatever account is currently active.
 
 set -uo pipefail
 
 ROOT="${1:-$PWD}"
+
+# Optionally switch to a specific gh account, restoring the prior one on exit.
+# Avoids hardcoding any account and avoids leaving the global gh account changed.
+if [ -n "${GH_ACCOUNT:-}" ]; then
+  _prev_gh_account="$(gh api user --jq .login 2>/dev/null || true)"
+  if gh auth switch --user "$GH_ACCOUNT" >/dev/null 2>&1 && [ -n "$_prev_gh_account" ]; then
+    trap 'gh auth switch --user "$_prev_gh_account" >/dev/null 2>&1 || true' EXIT
+  fi
+fi
 
 # Find primary repo checkouts: immediate subdirs whose .git is a directory.
 # Linked worktrees have .git as a FILE, so they're excluded here and instead
@@ -29,13 +40,14 @@ for repo_dir in "$ROOT"/*/; do
 
   owner_repo="$(cd "$repo_dir" && gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)"
 
-  # Main worktree path = first line of `git worktree list`.
-  main_wt="$(git -C "$repo_dir" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2; exit}')"
+  # Main worktree path = first `worktree` line of the porcelain output.
+  # Strip the literal prefix (not field-split) so paths with spaces survive.
+  main_wt="$(git -C "$repo_dir" worktree list --porcelain 2>/dev/null | awk '/^worktree /{sub(/^worktree /,""); print; exit}')"
 
   # Walk each worktree (porcelain blocks separated by blank lines).
   git -C "$repo_dir" worktree list --porcelain 2>/dev/null | awk '
-    /^worktree /{wt=$2}
-    /^branch /{br=$2}
+    /^worktree /{wt=$0; sub(/^worktree /,"",wt)}
+    /^branch /{br=$0; sub(/^branch /,"",br)}
     /^detached/{br="(detached)"}
     /^$/{print wt"\t"br; wt="";br=""}
     END{if(wt!="")print wt"\t"br}
@@ -56,13 +68,14 @@ for repo_dir in "$ROOT"/*/; do
 
     # All PRs whose head == this branch, any state.
     states="$(gh pr list --repo "$owner_repo" --head "$branch" --state all \
-              --json number,state,mergedAt 2>/dev/null)"
+              --json number,state 2>/dev/null)"
 
     if [ -z "$states" ] || [ "$states" = "[]" ]; then
       echo "KEEP_NOPR|$repo_name|$wt|$branch|no PR found"
       continue
     fi
 
+    # Spacing-tolerant counts ("state":"OPEN" or "state": "OPEN").
     has_open="$(echo "$states"   | grep -c '"state": *"OPEN"')"
     has_merged="$(echo "$states" | grep -c '"state": *"MERGED"')"
     pr_nums="$(echo "$states" | grep -o '"number": *[0-9]*' | grep -o '[0-9]*' | paste -sd, -)"
