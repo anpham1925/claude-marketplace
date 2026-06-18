@@ -23,7 +23,7 @@ It discovers every repo's worktrees, checks each branch's PR state via `gh`, and
 - `KEEP_OPEN|...` — branch has an open PR → leave
 - `KEEP_NOPR|...` — no PR / only closed-unmerged / detached → leave
 
-The script is read-only and never deletes anything. It requires `gh` authenticated against an account that can see the workspace repos — if your private repos live under a non-default gh account, switch to it first (`gh auth switch --user <account>`).
+The script is read-only and never deletes anything. It requires `gh` authenticated against an account that can see the workspace repos. If your private repos live under a non-default gh account, set `GH_ACCOUNT` to it (e.g. `GH_ACCOUNT=<account> bash .../audit-worktrees.sh`) — the script switches for the run and restores your active account on exit. If unset, it uses the currently active account.
 
 ### 2. Show the plan
 
